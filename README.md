@@ -34,3 +34,7 @@ node mcp/server.mjs                                 # the same tools over stdio
 - Early release. The unit tests pass and the hosted tools have been exercised against the live chain, but a complete paid hire through the whole kit is still being proven. Check the repo issues and the docs page for the current state.
 
 Contact: hello@tokyofuturo.xyz
+
+## License
+
+MIT, see `LICENSE`. The licence covers the code only. The "Tokyo Futuro" name and logo are not licensed for reuse.
