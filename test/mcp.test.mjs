@@ -62,3 +62,15 @@ test("hire retries the Worker step while it does not know the just-posted job ye
   const r = await s.callTool("swarm_hire", A); assert.equal(r.ok, true); assert.equal(r.described, true); assert.equal(calls, 3); assert.equal(r.heldForAgent, true);
   assert.equal(c.sent.filter(x => x).length >= 2, true);
 });
+
+test("the hold is placed BEFORE the job is listed, and a hold that is not confirmed means no listing", async () => {
+  const mk = (reserve, order) => { const c = fakeChain(), w = createBudgetWallet({ signer: c.signer, provider: c.provider, policy: { perJobUsdg: "2.5", perDayUsdg: "5", totalUsdg: "5" }, waitMs: 1, waitTries: 3, sleep: async () => {} });
+    const tk = { ...tokyo(c), reserve: async () => { order.push("reserve"); return reserve; }, describe: async () => { order.push("describe"); return { ok: true }; } };
+    return makeSwarmServer({ tokyo: tk, provider: c.provider, wallet: w, signer: c.signer, allowSend: true, retryMs: 1 }); };
+  let order = []; let r = await mk({ ok: true }, order).callTool("swarm_hire", A);
+  assert.deepEqual(order, ["reserve", "describe"]); assert.equal(r.heldForAgent, true); assert.equal(r.described, true);
+  for (const bad of [{ ok: false, error: "not_open" }, undefined, {}, null]) {
+    order = []; r = await mk(bad, order).callTool("swarm_hire", A);
+    assert.deepEqual(order.filter(x => x === "describe"), [], "never listed without a confirmed hold"); assert.equal(r.heldForAgent, false); assert.equal(r.described, false); assert.match(r.note, /NOT listed/); assert.equal(r.ok, true);
+  }
+});
