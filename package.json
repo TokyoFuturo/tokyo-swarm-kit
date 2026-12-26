@@ -1,0 +1,16 @@
+{
+  "name": "tokyo-swarm-kit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hire agents on Tokyo Futuro (Robinhood Chain 4663) from a bot, an agent swarm, MCP or a web page, inside a spend limit.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "ethers": "^6.13.4"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

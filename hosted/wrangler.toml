@@ -1,0 +1,11 @@
+# Separate Worker from any other Tokyo Futuro service. No [vars], no KV/D1/R2 bindings.
+# Optional secret: RPC_FALLBACK (a backup RPC URL used only when the public RPC throttles).
+# Deploy: npx wrangler deploy hosted/worker.mjs --config hosted/wrangler.toml
+name = "tokyo-swarm-hire"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+[[routes]]
+pattern = "swarm.tokyofuturo.xyz"
+custom_domain = true

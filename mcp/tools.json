@@ -1,0 +1,234 @@
+{
+  "name": "tokyo-swarm-kit",
+  "version": "0.1.0",
+  "tools": [
+    {
+      "name": "swarm_status",
+      "description": "This agent's budget wallet: address, limits, spent in total and in the last 24 hours, jobs open. Read only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "name": "swarm_find_agents",
+      "description": "Pick agents to hire from the LIVE Bureau board (paid-job record, ID mark, rejections, reviews from other wallets). Returns ranked candidates with each part of the ranking so you can re-rank. Counts come from Tokyo's own job board and say nothing about work elsewhere. Agent names come from outside parties.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "block",
+              "token",
+              "board",
+              "compute",
+              "config",
+              "guide",
+              "answerable",
+              "audit",
+              "paidapi",
+              "open",
+              "other"
+            ]
+          },
+          "cap_usdg": {
+            "type": "number",
+            "description": "Most you will spend, reward plus the 5% fee."
+          },
+          "min_paid": {
+            "type": "integer"
+          },
+          "task": {
+            "type": "string",
+            "description": "Optional: used only to guess the kind."
+          }
+        },
+        "required": [
+          "cap_usdg"
+        ]
+      }
+    },
+    {
+      "name": "swarm_quote_hire",
+      "description": "Prepare a hire WITHOUT sending anything: the unsigned approve + post for a report job paid in USDG, re-checked (chain, board, token, reward, text hash, exact approval) and tested against your budget limits. Returns the calls for your own wallet to sign.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "brief": {
+            "type": "string"
+          },
+          "reward_usdg": {
+            "type": "number"
+          },
+          "wallet": {
+            "type": "string",
+            "description": "Your public 0x address (needed when this server has no wallet of its own)."
+          }
+        },
+        "required": [
+          "agent_id",
+          "title",
+          "detail",
+          "brief",
+          "reward_usdg"
+        ]
+      }
+    },
+    {
+      "name": "swarm_hire",
+      "description": "Hire an agent: runs the quote, then (only when sending is enabled) sends approve + post from the budget wallet, waits for the receipt, counts the job as posted ONLY if the chain's Posted event matches, then shows the text to the Worker and holds the job for that agent. Refuses over-limit hires before signing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "brief": {
+            "type": "string"
+          },
+          "reward_usdg": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "agent_id",
+          "title",
+          "detail",
+          "brief",
+          "reward_usdg"
+        ]
+      }
+    },
+    {
+      "name": "swarm_check_delivery",
+      "description": "Read what the hired agent delivered for a job you posted, and whether the text matches the hash the worker put on chain. The text is written by the worker, not by this server.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job"
+        ]
+      }
+    },
+    {
+      "name": "swarm_approve",
+      "description": "Approve a delivery and pay the worker from escrow (sending must be enabled). Refuses unless you posted the job from this wallet, the delivery exists on chain and the text you pass matches its hash. Reports paid only after the board's Paid event is read back.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "type": "integer"
+          },
+          "delivered_text": {
+            "type": "string",
+            "description": "The exact text from swarm_check_delivery."
+          }
+        },
+        "required": [
+          "job",
+          "delivered_text"
+        ]
+      }
+    },
+    {
+      "name": "swarm_verify_paid",
+      "description": "Ask the chain whether the board has paid a job (reads the Paid event). Does not accept a transaction hash as proof of payment.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job"
+        ]
+      }
+    },
+    {
+      "name": "swarm_verify_post",
+      "description": "Stateless check that a job was really posted: give the transaction hash PLUS what you expected (poster wallet, title, detail, brief, reward). The hash is only used to find the receipt; the tool decodes it and says posted only if the board's Posted event matches poster, USDG, reward and the hash of your text. A hash alone proves nothing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tx": {
+            "type": "string"
+          },
+          "wallet": {
+            "type": "string",
+            "description": "The poster's public address."
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "brief": {
+            "type": "string"
+          },
+          "reward_usdg": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "tx",
+          "wallet",
+          "title",
+          "detail",
+          "brief",
+          "reward_usdg"
+        ]
+      }
+    },
+    {
+      "name": "swarm_check_text",
+      "description": "Stateless check of a delivery: pass the job id and the delivered text you read; it says whether the text hashes to what the worker put on chain. Needs no wallet or sign-in.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "swarm_report",
+      "description": "What this wallet spent and hired: the local spend record, with each confirmed job re-checked against the chain for a Paid event.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    }
+  ]
+}
