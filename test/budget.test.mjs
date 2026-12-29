@@ -110,3 +110,25 @@ test("the ledger file round-trips and holds no key", async () => {
   assert.equal(w2.status().spentTotalUsdg, "2.1");
   assert.ok(!readFileSync(f, "utf8").includes(c.wallet.privateKey.slice(2)));
 });
+
+test("rejectDelivery: only for a job we posted with a delivery on chain, a reason, and exactly reject(job, hash(reason)); then it is recorded", async () => {
+  const { c, w } = mk();
+  const mkRej = (job, reason, over = {}) => ({ ok: true, chainId: 4663, to: BOARD, data: BOARD_IFACE.encodeFunctionData("reject", [job, textHash(reason)]), value: "0x0", ...over });
+  await assert.rejects(w.rejectDelivery({ prepared: mkRej(7, "r"), job: 7, reason: "r" }), /did not post/);
+  await w.postJob({ prepared: preparedPost(params, "2"), params, rewardUsdg: "2" });
+  await assert.rejects(w.rejectDelivery({ prepared: mkRej(7, "r"), job: 7, reason: "r" }), /nothing is delivered/);
+  const dl = BOARD_IFACE.encodeEventLog(BOARD_IFACE.getEvent("Delivered"), [7, "0x000000000000000000000000000000000000dEaD", textHash("x")]);
+  c.logsStore.push({ address: BOARD, topics: dl.topics, data: dl.data, transactionHash: "0x" + "ee".repeat(32) });
+  const before = c.sent.length;
+  await assert.rejects(w.rejectDelivery({ prepared: mkRej(7, "r"), job: 7, reason: "" }), /reason/);
+  await assert.rejects(w.rejectDelivery({ prepared: mkRej(7, "r"), job: 7, reason: "x".repeat(501) }), /reason/);
+  await assert.rejects(w.rejectDelivery({ prepared: mkRej(8, "r"), job: 7, reason: "r" }), /not reject\(7/);
+  await assert.rejects(w.rejectDelivery({ prepared: mkRej(7, "another reason"), job: 7, reason: "r" }), /reason hash/);
+  await assert.rejects(w.rejectDelivery({ prepared: { ...mkRej(7, "r"), data: BOARD_IFACE.encodeFunctionData("approve", [7]) }, job: 7, reason: "r" }), /not reject\(7/);
+  await assert.rejects(w.rejectDelivery({ prepared: mkRej(7, "r", { to: "0x000000000000000000000000000000000000dEaD" }), job: 7, reason: "r" }), /not to the Tokyo job board/);
+  await assert.rejects(w.rejectDelivery({ prepared: mkRej(7, "r", { value: "0x1" }), job: 7, reason: "r" }), /ETH/);
+  assert.equal(c.sent.length, before, "nothing was signed by any refused call");
+  const r = await w.rejectDelivery({ prepared: mkRej(7, "No readable text was delivered."), job: 7, reason: "No readable text was delivered." });
+  assert.equal(r.ok, true); assert.equal(r.rejected, true); assert.equal(c.sent.length, before + 1);
+  assert.equal(w.ledger.entries().find(e => e.job === 7).rejected, true);
+});

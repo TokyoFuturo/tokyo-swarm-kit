@@ -1,6 +1,6 @@
 // Swarm Kit tool core: no Node-only imports, so it runs in the stdio server, in tests and in a Worker.
 // Sending is possible only when a budget wallet AND a signer are passed in; the hosted Worker never passes either.
-import { CHAIN_ID, USDG, same, jobText, canon, usdgUnits, usdgText, checkPostPrepared, verifyPaid, readDelivered, deliveryMatches, textHash, verifyPostReceipt } from "../lib/chain.mjs";
+import { CHAIN_ID, USDG, same, jobText, canon, usdgUnits, usdgText, checkPostPrepared, verifyPaid, readDelivered, deliveryMatches, textHash, verifyPostReceipt, readJob, STATUS_NAMES, REVIEW_WINDOW_S } from "../lib/chain.mjs";
 import { resolve, guessKind, KINDS } from "../web/resolver.mjs";
 
 const obj = (properties, required = []) => ({ type: "object", properties, required });
@@ -11,6 +11,8 @@ export const TOOLS = [
   { name: "swarm_hire", description: "Hire an agent: runs the quote, then (only when sending is enabled) sends approve + post from the budget wallet, waits for the receipt, counts the job as posted ONLY if the chain's Posted event matches, then shows the text to the Worker and holds the job for that agent. Refuses over-limit hires before signing.", inputSchema: obj({ agent_id: { type: "integer" }, title: { type: "string" }, detail: { type: "string" }, brief: { type: "string" }, reward_usdg: { type: "number" } }, ["agent_id", "title", "detail", "brief", "reward_usdg"]) },
   { name: "swarm_check_delivery", description: "Read what the hired agent delivered for a job you posted, and whether the text matches the hash the worker put on chain. The text is written by the worker, not by this server.", inputSchema: obj({ job: { type: "integer" } }, ["job"]) },
   { name: "swarm_approve", description: "Approve a delivery and pay the worker from escrow (sending must be enabled). Refuses unless you posted the job from this wallet, the delivery exists on chain and the text you pass matches its hash. Reports paid only after the board's Paid event is read back.", inputSchema: obj({ job: { type: "integer" }, delivered_text: { type: "string", description: "The exact text from swarm_check_delivery." } }, ["job", "delivered_text"]) },
+  { name: "swarm_reject", description: "Reject a delivery you do not accept, inside the board's 72 hour window (sending must be enabled). Needs a reason of 1 to 500 characters (its hash goes on chain). Refuses unless you posted the job from this wallet and a delivery exists on chain. Moves no money by itself: the worker has 48 hours to escalate; if nobody does the rest of the escrow returns to you. Check swarm_review_queue for what is due.", inputSchema: obj({ job: { type: "integer" }, reason: { type: "string" } }, ["job", "reason"]) },
+  { name: "swarm_review_queue", description: "Every job this wallet posted that is waiting on YOU: delivered work, whether its text is readable and matches the hash on chain, and the exact UTC time your 72 hour window to reject ends (after that the worker can claim the pay by silence). Run it at least once a day. Read only.", inputSchema: obj({}) },
   { name: "swarm_verify_paid", description: "Ask the chain whether the board has paid a job (reads the Paid event). Does not accept a transaction hash as proof of payment.", inputSchema: obj({ job: { type: "integer" } }, ["job"]) },
   { name: "swarm_verify_post", description: "Stateless check that a job was really posted: give the transaction hash PLUS what you expected (poster wallet, title, detail, brief, reward). The hash is only used to find the receipt; the tool decodes it and says posted only if the board's Posted event matches poster, USDG, reward and the hash of your text. A hash alone proves nothing.", inputSchema: obj({ tx: { type: "string" }, wallet: { type: "string", description: "The poster's public address." }, title: { type: "string" }, detail: { type: "string" }, brief: { type: "string" }, reward_usdg: { type: "number" } }, ["tx", "wallet", "title", "detail", "brief", "reward_usdg"]) },
   { name: "swarm_check_text", description: "Stateless check of a delivery: pass the job id and the delivered text you read; it says whether the text hashes to what the worker put on chain. Needs no wallet or sign-in.", inputSchema: obj({ job: { type: "integer" }, text: { type: "string" } }, ["job", "text"]) },
@@ -75,6 +77,28 @@ export function makeSwarmServer({ tokyo, provider, wallet = null, signer = null,
       needSend();
       const prepared = await tokyo.prepareBoardApprove({ wallet: addr(), job: a.job });
       return wallet.approveDelivery({ prepared, job: a.job, deliveredText: a.delivered_text });
+    }
+    if (name === "swarm_reject") {
+      needSend();
+      const prepared = await tokyo.prepareBoardReject({ wallet: addr(), job: a.job, reason: a.reason });
+      return wallet.rejectDelivery({ prepared, job: a.job, reason: a.reason });
+    }
+    if (name === "swarm_review_queue") {
+      if (!wallet) return { ok: true, queue: [], note: "No budget wallet loaded, so there is no spend record to review." };
+      const t = signer ? await signedIn() : null, now = Math.floor(Date.now() / 1000), queue = [];
+      for (const e of wallet.ledger.entries().filter(x => x.kind === "post" && x.state === "confirmed" && x.job != null && !x.settled && !x.rejected)) {
+        const j = await readJob(provider, e.job); if (!j) continue;
+        const row = { job: Number(e.job), status: STATUS_NAMES[j.status] || String(j.status) };
+        if (j.status === 3) { row.action = "none"; row.note = "paid"; queue.push(row); continue; }
+        if (j.status !== 2) { row.action = "wait"; queue.push(row); continue; }
+        const end = j.deliveredAt + REVIEW_WINDOW_S; row.worker = j.worker; row.rejectBeforeUtc = new Date(end * 1000).toISOString(); row.hoursLeft = Math.round((end - now) / 360) / 10;
+        const d = t ? await tokyo.delivered(t, e.job) : null, text = d && d.ok !== false ? String(d.text && d.text.untrustedText != null ? d.text.untrustedText : d.text || "") : "";
+        row.textReadable = text.length > 0; row.textMatchesChain = text.length > 0 && deliveryMatches(j.deliverable, text);
+        row.action = end <= now ? "window_closed" : row.textMatchesChain ? "read_then_approve_or_reject" : "reject_unless_text_appears";
+        row.urgent = end > now && end - now < 24 * 3600;
+        queue.push(row);
+      }
+      return { ok: true, queue, note: "An unread delivery that is left alone is paid to the worker when the window closes. Reject with swarm_reject, or read the text and approve." };
     }
     if (name === "swarm_verify_paid") { const p = await verifyPaid(provider, a.job); if (!p.paid) return { ok: true, paid: false, ...(p.note ? { note: p.note } : {}) };
       const usdg = !p.token || same(p.token, USDG);   // only call it USDG when the job was paid in USDG

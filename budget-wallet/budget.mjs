@@ -1,12 +1,12 @@
 // Budget wallet (Swarm Kit part 1). A thin guard around a signer the HOLDER supplies.
 //   - The key stays with the holder: this module never reads a key file, never logs a key, never stores one. You hand it an ethers Signer.
 //   - Spending limits are enforced HERE, on the client, before anything is signed: per job, per rolling 24 hours, and a lifetime total.
-//   - It can only sign four things: USDG approve to the Tokyo job board (exact amount), board.post (report job, USDG), board.approve(job) for a job it posted,
+//   - It can only sign four things: USDG approve to the Tokyo job board (exact amount), board.post (report job, USDG), board.approve(job) and board.reject(job, reason) for a job it posted,
 //     and nothing else. Every call is decoded and compared with what was asked for before signing (lib/chain.mjs).
 //   - A post counts as spent only after a receipt shows the matching Posted event. The hash is never taken from anyone else's say-so.
 //   - Honest limit: this is a client-side guard. The hard limit is how much USDG the owner puts in the wallet. Fund the wallet with the budget, not more.
 import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
-import { BOARD, USDG, same, usdgUnits, usdgText, totalWithFee, checkPostPrepared, checkApprovePrepared, verifyPostReceipt, verifyPaid, readDelivered, deliveryMatches } from "../lib/chain.mjs";
+import { BOARD, USDG, same, usdgUnits, usdgText, totalWithFee, checkPostPrepared, checkApprovePrepared, checkRejectPrepared, readJob, verifyPostReceipt, verifyPaid, readDelivered, deliveryMatches } from "../lib/chain.mjs";
 
 const DAY = 86400_000;
 export function parsePolicy(p = {}) {
@@ -121,5 +121,26 @@ export function createBudgetWallet({ signer, provider, policy, ledger = makeLedg
     return { ok: true, job: Number(job), paid: true, worker: paid.worker, rewardUsdg: usdgText(paid.reward), tx: t.hash, verified: "Paid event read from the chain" };
   }
 
-  return { status, checkLimits, postJob, approveDelivery, ledger };
+  /**
+   * Reject a delivered job this wallet posted, inside the board's 72 h window. A reason is required (its hash goes on chain). Moves no money by itself:
+   * the worker then has 48 h to escalate; if nobody does, the board closes it and returns the rest to the poster. Same checks as approve:
+   * the job is in our ledger, a delivery exists on chain, and the prepared call is exactly reject(job, keccak256(reason)) to the Tokyo board.
+   */
+  async function rejectDelivery({ prepared, job, reason }) {
+    const mine = ledger.entries().find(e => e.kind === "post" && e.state === "confirmed" && Number(e.job) === Number(job));
+    if (!mine) throw new Error("REFUSED: this wallet did not post that job (not in the ledger)");
+    if (typeof reason !== "string" || reason.trim().length < 1 || reason.length > 500) throw new Error("REFUSED: give a reason of 1 to 500 characters");
+    const d = await readDelivered(provider, job, { fromBlock: mine.block || 0 });
+    if (!d.delivered) throw new Error("REFUSED: nothing is delivered on chain for that job, so there is nothing to reject");
+    const chk = checkRejectPrepared(prepared, { job, reason });
+    const t = await signer.sendTransaction({ to: chk.to, data: chk.data, value: 0n });
+    const rc = await waitReceipt(t.hash);
+    if (!rc || Number(rc.status) !== 1) return { ok: false, error: rc ? "reject_reverted" : "reject_unconfirmed", tx: t.hash };
+    const j = typeof provider.call === "function" ? await readJob(provider, job) : null;
+    if (j && j.status !== 7) return { ok: false, error: "not_reject_pending", status: j.status, tx: t.hash, note: "The transaction was mined but the board does not show the job as rejected. Not treated as rejected." };
+    ledger.update(mine.id, { rejected: true, rejectTx: t.hash, rejectReason: reason.slice(0, 200) });
+    return { ok: true, job: Number(job), rejected: true, tx: t.hash, verified: "job status read from the chain: reject pending", next: "The worker has 48 hours to escalate. If nobody does, anyone can settle it and the rest of the escrow returns to you." };
+  }
+
+  return { status, checkLimits, postJob, approveDelivery, rejectDelivery, ledger };
 }

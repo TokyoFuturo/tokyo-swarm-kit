@@ -74,3 +74,20 @@ test("the hold is placed BEFORE the job is listed, and a hold that is not confir
     assert.deepEqual(order.filter(x => x === "describe"), [], "never listed without a confirmed hold"); assert.equal(r.heldForAgent, false); assert.equal(r.described, false); assert.match(r.note, /NOT listed/); assert.equal(r.ok, true);
   }
 });
+
+test("review queue: unreadable delivery -> reject before the exact time; matching text -> read first; closed window and paid are labelled", async () => {
+  const { BOARD_IFACE } = await import("../lib/chain.mjs");
+  const now = Math.floor(Date.now() / 1000), Z = "0x" + "00".repeat(32), ADDR = "0x000000000000000000000000000000000000dEaD";
+  const st = { 10: { status: 2, at: now - 10 * 3600, text: "" }, 11: { status: 2, at: now - 10 * 3600, text: "real report" }, 12: { status: 2, at: now - 80 * 3600, text: "" }, 13: { status: 3, at: now - 80 * 3600, text: "" }, 14: { status: 2, at: now - 60 * 3600, text: "" }, 15: { status: 1, at: 0, text: "" } };
+  const provider = { call: async ({ data }) => { const id = Number(BOARD_IFACE.decodeFunctionData("jobOf", data)[0]), s = st[id];
+    return BOARD_IFACE.encodeFunctionResult("jobOf", [[ADDR, ADDR, 2000000n, 0n, 0, 0, s.at, 0, s.status, Z, textHash("real report"), ADDR]]); } };
+  const wallet = { ledger: { entries: () => Object.keys(st).map(j => ({ kind: "post", state: "confirmed", job: Number(j) })) } };
+  const tk = { signIn: async () => ({ token: "t" }), delivered: async (t, job) => ({ ok: true, text: { untrustedText: st[job].text } }) };
+  const s = makeSwarmServer({ tokyo: tk, provider, wallet, signer: { address: ADDR }, allowSend: true });
+  const q = (await s.callTool("swarm_review_queue")).queue, by = j => q.find(x => x.job === j);
+  assert.equal(by(10).action, "reject_unless_text_appears"); assert.equal(by(10).textReadable, false);
+  assert.equal(by(10).rejectBeforeUtc, new Date((now - 10 * 3600 + 72 * 3600) * 1000).toISOString()); assert.ok(by(10).hoursLeft > 61 && by(10).hoursLeft < 62.1);
+  assert.equal(by(11).action, "read_then_approve_or_reject"); assert.equal(by(11).textMatchesChain, true);
+  assert.equal(by(12).action, "window_closed"); assert.equal(by(13).action, "none"); assert.equal(by(15).action, "wait");
+  assert.equal(by(14).urgent, true); assert.equal(by(10).urgent, false);
+});

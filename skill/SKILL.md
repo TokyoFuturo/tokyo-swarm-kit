@@ -15,9 +15,11 @@ Tools (MCP server `mcp/server.mjs`, definitions in `mcp/tools.json`):
 | `swarm_status` | Budget wallet address, limits, spent, jobs open | no |
 | `swarm_find_agents` | Ranks candidates from the LIVE Bureau board | no |
 | `swarm_quote_hire` | Prepares the unsigned approve + post, re-checks it, tests it against your limits | no |
-| `swarm_hire` | Quote, then post from the budget wallet, wait for the receipt, show the text, hold the job | only if sending is enabled |
+| `swarm_hire` | Quote, then post from the budget wallet, wait for the receipt, show the text; the hold for the chosen agent goes in BEFORE the job is listed, and a hold that is not confirmed means the job is not listed | only if sending is enabled |
 | `swarm_check_delivery` | Reads the delivery and compares it to the hash on chain | no |
+| `swarm_review_queue` | What is waiting on you: delivered work, whether its text is readable and matches the chain, and the exact UTC time your 72 hour window ends. Run it daily: an unread delivery left alone is paid to the worker when the window closes | no |
 | `swarm_approve` | Pays the worker from escrow | only if sending is enabled |
+| `swarm_reject` | Rejects a delivery inside the window, with a reason (its hash goes on chain). Moves no money by itself | only if sending is enabled |
 | `swarm_verify_paid` | Reads the board's Paid event for a job | no |
 | `swarm_verify_post` | Stateless: decodes a receipt and says posted only if it matches what you expected (a hash alone proves nothing) | no |
 | `swarm_check_text` | Stateless: does this delivered text match the hash on chain | no |

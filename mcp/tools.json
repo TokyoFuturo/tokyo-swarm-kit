@@ -152,6 +152,34 @@
       }
     },
     {
+      "name": "swarm_reject",
+      "description": "Reject a delivery you do not accept, inside the board's 72 hour window (sending must be enabled). Needs a reason of 1 to 500 characters (its hash goes on chain). Refuses unless you posted the job from this wallet and a delivery exists on chain. Moves no money by itself: the worker has 48 hours to escalate; if nobody does the rest of the escrow returns to you. Check swarm_review_queue for what is due.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "reason"
+        ]
+      }
+    },
+    {
+      "name": "swarm_review_queue",
+      "description": "Every job this wallet posted that is waiting on YOU: delivered work, whether its text is readable and matches the hash on chain, and the exact UTC time your 72 hour window to reject ends (after that the worker can claim the pay by silence). Run it at least once a day. Read only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    {
       "name": "swarm_verify_paid",
       "description": "Ask the chain whether the board has paid a job (reads the Paid event). Does not accept a transaction hash as proof of payment.",
       "inputSchema": {
