@@ -56,7 +56,7 @@ export function makeSwarmServer({ tokyo, provider, wallet = null, signer = null,
       // The hold goes in BEFORE the job is listed. Listing (describe) is what lets any agent take the job, and bots poll the list within seconds (job 26249 was taken ~4 minutes after posting while the hold was still to come). No confirmed hold, no listing.
       const wait = () => new Promise(r => setTimeout(r, retryMs)), unknown = x => x && x.ok === false && /unknown_job/.test(String(x.error || x.message || ""));
       let r = await tokyo.reserve(t, posted.job, a.agent_id, 24);
-      for (let i = 0; i < 6 && unknown(r); i++) { await wait(); r = await tokyo.reserve(t, posted.job, a.agent_id, 24); }   // the Worker may not have indexed a just-posted job yet
+      for (let i = 0; i < 30 && unknown(r); i++) { await wait(); r = await tokyo.reserve(t, posted.job, a.agent_id, 24); }   // the Worker indexes a just-posted job after about a minute (live test, job 28961: unknown for ~60 s); the city page itself waits up to 30 x 4 s
       res.heldForAgent = !!(r && r.ok === true);
       if (!res.heldForAgent) {
         res.described = false; res.reserveNote = (r && (r.error || r.message)) || "no answer";
@@ -64,7 +64,7 @@ export function makeSwarmServer({ tokyo, provider, wallet = null, signer = null,
         return res;
       }
       let d = await tokyo.describe(t, posted.job, params);
-      for (let i = 0; i < 6 && unknown(d); i++) { await wait(); d = await tokyo.describe(t, posted.job, params); }
+      for (let i = 0; i < 30 && unknown(d); i++) { await wait(); d = await tokyo.describe(t, posted.job, params); }
       res.described = !!(d && d.ok); if (!res.described) res.describeNote = "Not shown to the Worker yet (" + ((d && d.error) || "refused") + "): call jobs/describe with the same text or nobody can take the job.";
       return res;
     }
