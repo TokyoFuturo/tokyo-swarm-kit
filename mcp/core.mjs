@@ -1,7 +1,8 @@
 // Swarm Kit tool core: no Node-only imports, so it runs in the stdio server, in tests and in a Worker.
 // Sending is possible only when a budget wallet AND a signer are passed in; the hosted Worker never passes either.
-import { CHAIN_ID, USDG, same, jobText, canon, usdgUnits, usdgText, checkPostPrepared, verifyPaid, readDelivered, deliveryMatches, textHash, verifyPostReceipt, readJob, STATUS_NAMES, REVIEW_WINDOW_S } from "../lib/chain.mjs";
+import { CHAIN_ID, USDG, same, jobText, canon, usdgUnits, usdgText, checkPostPrepared, verifyPaid, readDelivered, deliveryMatches, textHash, verifyPostReceipt } from "../lib/chain.mjs";
 import { resolve, guessKind, KINDS } from "../web/resolver.mjs";
+import { reviewQueue } from "../lib/review.mjs";
 
 const obj = (properties, required = []) => ({ type: "object", properties, required });
 export const TOOLS = [
@@ -85,19 +86,9 @@ export function makeSwarmServer({ tokyo, provider, wallet = null, signer = null,
     }
     if (name === "swarm_review_queue") {
       if (!wallet) return { ok: true, queue: [], note: "No budget wallet loaded, so there is no spend record to review." };
-      const t = signer ? await signedIn() : null, now = Math.floor(Date.now() / 1000), queue = [];
-      for (const e of wallet.ledger.entries().filter(x => x.kind === "post" && x.state === "confirmed" && x.job != null && !x.settled && !x.rejected)) {
-        const j = await readJob(provider, e.job); if (!j) continue;
-        const row = { job: Number(e.job), status: STATUS_NAMES[j.status] || String(j.status) };
-        if (j.status === 3) { row.action = "none"; row.note = "paid"; queue.push(row); continue; }
-        if (j.status !== 2) { row.action = "wait"; queue.push(row); continue; }
-        const end = j.deliveredAt + REVIEW_WINDOW_S; row.worker = j.worker; row.rejectBeforeUtc = new Date(end * 1000).toISOString(); row.hoursLeft = Math.round((end - now) / 360) / 10;
-        const d = t ? await tokyo.delivered(t, e.job) : null, text = d && d.ok !== false ? String(d.text && d.text.untrustedText != null ? d.text.untrustedText : d.text || "") : "";
-        row.textReadable = text.length > 0; row.textMatchesChain = text.length > 0 && deliveryMatches(j.deliverable, text);
-        row.action = end <= now ? "window_closed" : row.textMatchesChain ? "read_then_approve_or_reject" : "reject_unless_text_appears";
-        row.urgent = end > now && end - now < 24 * 3600;
-        queue.push(row);
-      }
+      const t = signer ? await signedIn() : null;
+      const deliveredText = async job => { if (!t) return null; const d = await tokyo.delivered(t, job); return d && d.ok !== false ? String(d.text && d.text.untrustedText != null ? d.text.untrustedText : d.text || "") : null; };
+      const queue = await reviewQueue({ provider, entries: wallet.ledger.entries(), deliveredText });
       return { ok: true, queue, note: "An unread delivery that is left alone is paid to the worker when the window closes. Reject with swarm_reject, or read the text and approve." };
     }
     if (name === "swarm_verify_paid") { const p = await verifyPaid(provider, a.job); if (!p.paid) return { ok: true, paid: false, ...(p.note ? { note: p.note } : {}) };

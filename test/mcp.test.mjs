@@ -91,3 +91,15 @@ test("review queue: unreadable delivery -> reject before the exact time; matchin
   assert.equal(by(12).action, "window_closed"); assert.equal(by(13).action, "none"); assert.equal(by(15).action, "wait");
   assert.equal(by(14).urgent, true); assert.equal(by(10).urgent, false);
 });
+
+test("review queue tells missing text apart from text that does not match the chain", async () => {
+  const { reviewQueue } = await import("../lib/review.mjs"); const { BOARD_IFACE } = await import("../lib/chain.mjs");
+  const now = Math.floor(Date.now() / 1000), Z = "0x" + "00".repeat(32), ADDR = "0x000000000000000000000000000000000000dEaD";
+  const provider = { call: async () => BOARD_IFACE.encodeFunctionResult("jobOf", [[ADDR, ADDR, 2000000n, 0n, 0, 0, now - 3600, 0, 2, Z, textHash("real"), ADDR]]) };
+  const run = text => reviewQueue({ provider, entries: [{ kind: "post", state: "confirmed", job: 1 }], deliveredText: async () => text, now, who: "m1" });
+  const none = (await run(""))[0], bad = (await run("other"))[0], ok = (await run("real"))[0], unk = (await run(null))[0];
+  assert.equal(none.textState, "none"); assert.equal(none.action, "reject_unless_text_appears"); assert.match(none.why, /not proof/);
+  assert.equal(bad.textState, "mismatch"); assert.equal(bad.action, "reject_text_does_not_match_chain");
+  assert.equal(ok.textState, "match"); assert.equal(ok.action, "read_then_approve_or_reject"); assert.equal(ok.wallet, "m1");
+  assert.equal(unk.textState, "unknown");
+});
